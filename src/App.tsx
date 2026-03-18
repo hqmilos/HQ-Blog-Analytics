@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   AreaChart,
   Area,
@@ -17,8 +17,13 @@ import {
   MousePointerClick,
   FileText,
   Users,
-  Calendar
+  Calendar,
+  RefreshCw,
+  LogIn,
+  AlertCircle,
+  ChevronDown,
 } from 'lucide-react';
+import logoSvg from '@/content/icon.svg?url';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -26,98 +31,42 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-// --- Mock Data ---
+// ─── Types ────────────────────────────────────────────────────────────────────
 
-const chartData = [
-  { date: 'Feb 18', current: 1200, previous: 950 },
-  { date: 'Feb 19', current: 1450, previous: 1100 },
-  { date: 'Feb 20', current: 1600, previous: 1050 },
-  { date: 'Feb 21', current: 1350, previous: 1200 },
-  { date: 'Feb 22', current: 1800, previous: 1400 },
-  { date: 'Feb 23', current: 2100, previous: 1600 },
-  { date: 'Feb 24', current: 1950, previous: 1550 },
-];
+interface MetricValue {
+  value: string;
+  raw: number;
+  change: number | null;
+}
 
-const topBlogs = [
-  {
-    id: '1',
-    title: '10 Ways to Optimize Your React App Performance',
-    thumbnail: 'https://picsum.photos/seed/react/100/100',
-    sessions: { value: 4520, change: 12.5 },
-    pageviews: { value: 5100, change: 14.2 },
-    avgDuration: { value: 185, change: 5.1 }, // seconds
-    bounceRate: { value: 42.3, change: -2.1 }, // percentage
-  },
-  {
-    id: '2',
-    title: 'Understanding the New CSS Features in 2026',
-    thumbnail: 'https://picsum.photos/seed/css/100/100',
-    sessions: { value: 3840, change: 8.4 },
-    pageviews: { value: 4200, change: 9.1 },
-    avgDuration: { value: 142, change: -1.2 },
-    bounceRate: { value: 55.1, change: 4.5 },
-  },
-  {
-    id: '3',
-    title: 'A Guide to Modern Typography in Web Design',
-    thumbnail: 'https://picsum.photos/seed/type/100/100',
-    sessions: { value: 2950, change: -3.2 },
-    pageviews: { value: 3150, change: -2.8 },
-    avgDuration: { value: 210, change: 15.4 },
-    bounceRate: { value: 38.5, change: -5.6 },
-  },
-  {
-    id: '4',
-    title: 'How to Build a Design System from Scratch',
-    thumbnail: 'https://picsum.photos/seed/design/100/100',
-    sessions: { value: 2100, change: 24.5 },
-    pageviews: { value: 2450, change: 28.1 },
-    avgDuration: { value: 165, change: 8.9 },
-    bounceRate: { value: 48.2, change: -1.5 },
-  },
-  {
-    id: '5',
-    title: 'The Future of AI in Frontend Development',
-    thumbnail: 'https://picsum.photos/seed/ai/100/100',
-    sessions: { value: 1850, change: 45.2 },
-    pageviews: { value: 2100, change: 50.5 },
-    avgDuration: { value: 195, change: 12.3 },
-    bounceRate: { value: 41.8, change: -8.4 },
-  },
-];
+interface OverviewData {
+  sessions: MetricValue;
+  pageviews: MetricValue;
+  avgDuration: MetricValue;
+  bounceRate: MetricValue;
+}
 
-const overviewMetrics = [
-  {
-    id: 'sessions',
-    label: 'Total Sessions',
-    value: '11,450',
-    change: 18.5,
-    icon: Users,
-  },
-  {
-    id: 'pageviews',
-    label: 'Pageviews',
-    value: '14,200',
-    change: 22.1,
-    icon: FileText,
-  },
-  {
-    id: 'avgDuration',
-    label: 'Avg. Session Duration',
-    value: '2m 45s',
-    change: 4.2,
-    icon: Clock,
-  },
-  {
-    id: 'bounceRate',
-    label: 'Bounce Rate',
-    value: '45.2%',
-    change: -3.5, // Negative bounce rate is good
-    icon: MousePointerClick,
-  },
-];
+interface ChartPoint {
+  date: string;
+  current: number;
+  previous: number;
+}
 
-// --- Helper Components ---
+interface TopPage {
+  id: string;
+  title: string;
+  path: string;
+  sessions: { value: number; change: number | null };
+  avgDuration: { value: number; change: number | null };
+  bounceRate: { value: number; change: number | null };
+}
+
+type AuthStatus = 'loading' | 'authed' | 'unauthed';
+
+const DATE_RANGE_OPTIONS = [7, 14, 30, 60, 90] as const;
+type DateRangeDays = (typeof DATE_RANGE_OPTIONS)[number];
+
+// ─── Helper Components ────────────────────────────────────────────────────────
 
 function formatDuration(seconds: number) {
   const m = Math.floor(seconds / 60);
@@ -125,20 +74,34 @@ function formatDuration(seconds: number) {
   return `${m}m ${s}s`;
 }
 
-function TrendBadge({ change, invertColors = false }: { change: number; invertColors?: boolean }) {
-  const isPositive = change > 0;
+function TrendBadge({ change, invertColors = false }: { change: number | null; invertColors?: boolean }) {
+  const isNew = change === null;
+  const isZero = change === 0;
+  const isPositive = (change ?? 0) > 0;
   const isGood = invertColors ? !isPositive : isPositive;
-  
+
+  if (isNew) {
+    return (
+      <div className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-slate-100 text-slate-600">
+        NEW
+      </div>
+    );
+  }
+
   return (
     <div
       className={cn(
         'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
-        isGood
-          ? 'bg-emerald-100 text-emerald-700'
-          : 'bg-rose-100 text-rose-700'
+        isZero
+          ? 'bg-slate-100 text-slate-600'
+          : isGood
+            ? 'bg-emerald-100 text-emerald-700'
+            : 'bg-rose-100 text-rose-700'
       )}
     >
-      {isPositive ? (
+      {isZero ? (
+        <span className="text-current">—</span>
+      ) : isPositive ? (
         <TrendingUp className="h-3 w-3" />
       ) : (
         <TrendingDown className="h-3 w-3" />
@@ -148,29 +111,272 @@ function TrendBadge({ change, invertColors = false }: { change: number; invertCo
   );
 }
 
-// --- Main App ---
+function SkeletonBox({ className }: { className?: string }) {
+  return (
+    <div className={cn('animate-pulse bg-slate-200 rounded', className)} />
+  );
+}
+
+function MetricCardSkeleton() {
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+      <div className="flex items-center justify-between mb-4">
+        <SkeletonBox className="h-4 w-28" />
+        <SkeletonBox className="h-8 w-8 rounded-lg" />
+      </div>
+      <div className="flex items-baseline gap-3">
+        <SkeletonBox className="h-7 w-20" />
+        <SkeletonBox className="h-5 w-12 rounded-full" />
+      </div>
+      <SkeletonBox className="h-3 w-24 mt-2" />
+    </div>
+  );
+}
+
+// ─── Main App ─────────────────────────────────────────────────────────────────
 
 export default function App() {
   const [comparePeriod, setComparePeriod] = useState(true);
+  const [dateRangeDays, setDateRangeDays] = useState<DateRangeDays>(60);
+  const [dateRangeOpen, setDateRangeOpen] = useState(false);
+  const dateRangeRef = useRef<HTMLDivElement>(null);
+
+  const [authStatus, setAuthStatus] = useState<AuthStatus>('loading');
+  const [authUrl, setAuthUrl] = useState<string | null>(null);
+
+  const [overview, setOverview] = useState<OverviewData | null>(null);
+  const [chartData, setChartData] = useState<ChartPoint[]>([]);
+  const [topPages, setTopPages] = useState<TopPage[]>([]);
+
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [chartLoading, setChartLoading] = useState(false);
+  const [pagesLoading, setPagesLoading] = useState(false);
+
+  const [error, setError] = useState<string | null>(null);
+
+  // ── Auth check & optional OAuth callback ────────────────────────────────
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (code) {
+      // Exchange auth code via backend
+      fetch(`/api/auth/callback?code=${encodeURIComponent(code)}`)
+        .then(r => r.json())
+        .then(data => {
+          if (data.ok) {
+            // Remove code from URL cleanly
+            window.history.replaceState({}, document.title, window.location.pathname);
+            checkAuthStatus();
+          } else {
+            setError(data.error ?? 'OAuth callback failed');
+            setAuthStatus('unauthed');
+          }
+        })
+        .catch(() => {
+          setError('Failed to exchange auth code');
+          setAuthStatus('unauthed');
+        });
+    } else {
+      checkAuthStatus();
+    }
+  }, []);
+
+  function checkAuthStatus() {
+    fetch('/api/auth/status')
+      .then(r => r.json())
+      .then(data => {
+        if (data.authed) {
+          setAuthStatus('authed');
+        } else {
+          setAuthUrl(data.authUrl ?? null);
+          setAuthStatus('unauthed');
+        }
+      })
+      .catch(() => {
+        setError('Could not connect to analytics server. Is it running?');
+        setAuthStatus('unauthed');
+      });
+  }
+
+  // ── Load data when authed ────────────────────────────────────────────────
+
+  const loadAnalytics = useCallback(async () => {
+    setError(null);
+    setOverviewLoading(true);
+    setChartLoading(true);
+    setPagesLoading(true);
+
+    const handleFetch = async <T,>(url: string): Promise<T | null> => {
+      const r = await fetch(url);
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        throw new Error(data.error ?? `Request failed: ${r.status}`);
+      }
+      return r.json();
+    };
+
+    const daysParam = `days=${dateRangeDays}`;
+    // Parallel fetches
+    const [ov, chart, pages] = await Promise.allSettled([
+      handleFetch<OverviewData>(`/api/analytics/overview?${daysParam}`),
+      handleFetch<ChartPoint[]>(`/api/analytics/chart?${daysParam}`),
+      handleFetch<TopPage[]>(`/api/analytics/top-pages?${daysParam}`),
+    ]);
+
+    setOverviewLoading(false);
+    setChartLoading(false);
+    setPagesLoading(false);
+
+    if (ov.status === 'fulfilled' && ov.value) setOverview(ov.value);
+    else if (ov.status === 'rejected') setError(ov.reason.message);
+
+    if (chart.status === 'fulfilled' && chart.value) setChartData(chart.value);
+    if (pages.status === 'fulfilled' && pages.value) setTopPages(pages.value);
+  }, [dateRangeDays]);
+
+  useEffect(() => {
+    if (authStatus === 'authed') {
+      loadAnalytics();
+    }
+  }, [authStatus, loadAnalytics]);
+
+  // Close date range dropdown when clicking outside
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (dateRangeRef.current && !dateRangeRef.current.contains(e.target as Node)) {
+        setDateRangeOpen(false);
+      }
+    }
+    if (dateRangeOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+      return () => document.removeEventListener('mousedown', handleClickOutside);
+    }
+  }, [dateRangeOpen]);
+
+  // ── Derived metric cards ─────────────────────────────────────────────────
+
+  const overviewMetrics = overview
+    ? [
+      { id: 'sessions', label: 'Total Sessions', value: overview.sessions.value, change: overview.sessions.change, icon: Users },
+      { id: 'pageviews', label: 'Pageviews', value: overview.pageviews.value, change: overview.pageviews.change, icon: FileText },
+      { id: 'avgDuration', label: 'Avg. Session Duration', value: overview.avgDuration.value, change: overview.avgDuration.change, icon: Clock },
+      { id: 'bounceRate', label: 'Bounce Rate', value: overview.bounceRate.value, change: overview.bounceRate.change, icon: MousePointerClick },
+    ]
+    : [];
+
+  // ── Render: not authenticated ────────────────────────────────────────────
+
+  if (authStatus === 'loading') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3 text-slate-500">
+          <RefreshCw className="h-6 w-6 animate-spin" />
+          <p className="text-sm">Connecting to analytics…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus === 'unauthed') {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-md p-10 flex flex-col items-center gap-5 max-w-sm w-full mx-4">
+          <div className="bg-[#4295a5] p-3 rounded-xl flex items-center justify-center">
+            <img src={logoSvg} alt="" className="h-7 w-7 object-contain" />
+          </div>
+          <div className="text-center">
+            <h1 className="text-xl font-semibold text-slate-900">Blog Analytics</h1>
+            <p className="text-sm text-slate-500 mt-1">
+              Connect your Google Analytics account to view live data.
+            </p>
+          </div>
+          {error && (
+            <div className="w-full bg-rose-50 border border-rose-200 rounded-lg px-4 py-3 flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 text-rose-500 mt-0.5 shrink-0" />
+              <p className="text-xs text-rose-700">{error}</p>
+            </div>
+          )}
+          {authUrl ? (
+            <a
+              href={authUrl}
+              className="w-full flex items-center justify-center gap-2 bg-[#4295a5] hover:bg-[#357b8a] text-white text-sm font-medium px-5 py-2.5 rounded-lg transition-colors"
+            >
+              <LogIn className="h-4 w-4" />
+              Connect Google Analytics
+            </a>
+          ) : (
+            <p className="text-xs text-slate-400">Unable to reach analytics server.</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ── Render: authenticated dashboard ─────────────────────────────────────
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans">
-      {/* Top Navigation / Header */}
+      {/* Header */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="bg-[#4295a5] p-2 rounded-lg">
-              <FileText className="h-5 w-5 text-white" />
+            <div className="bg-[#4295a5] p-2 rounded-lg flex items-center justify-center">
+              <img src={logoSvg} alt="" className="h-5 w-5 object-contain" />
             </div>
             <h1 className="text-xl font-semibold tracking-tight">Blog Analytics</h1>
           </div>
-          
+
           <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2 text-sm text-slate-600 bg-slate-100 px-3 py-1.5 rounded-md">
-              <Calendar className="h-4 w-4" />
-              <span>Last 7 Days</span>
+            <div className="relative" ref={dateRangeRef}>
+              <button
+                type="button"
+                onClick={() => setDateRangeOpen((o) => !o)}
+                className="flex items-center gap-2 text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-md transition-colors"
+                aria-expanded={dateRangeOpen}
+                aria-haspopup="listbox"
+                aria-label="Select date range"
+              >
+                <Calendar className="h-4 w-4" />
+                <span>Last {dateRangeDays} Days</span>
+                <ChevronDown className={cn('h-4 w-4 transition-transform', dateRangeOpen && 'rotate-180')} />
+              </button>
+              {dateRangeOpen && (
+                <ul
+                  role="listbox"
+                  className="absolute top-full left-0 mt-1 py-1 w-40 bg-white border border-slate-200 rounded-lg shadow-lg z-20"
+                >
+                  {DATE_RANGE_OPTIONS.map((days) => (
+                    <li key={days} role="option" aria-selected={dateRangeDays === days}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDateRangeDays(days);
+                          setDateRangeOpen(false);
+                        }}
+                        className={cn(
+                          'w-full text-left px-3 py-2 text-sm transition-colors',
+                          dateRangeDays === days
+                            ? 'bg-[#4295a5]/10 text-[#357b8a] font-medium'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        )}
+                      >
+                        Last {days} Days
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
-            
+
+            <button
+              onClick={loadAnalytics}
+              title="Refresh data"
+              className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition-colors"
+            >
+              <RefreshCw className={cn('h-4 w-4', (overviewLoading || chartLoading || pagesLoading) && 'animate-spin')} />
+            </button>
+
             <div className="flex items-center gap-2 border-l border-slate-200 pl-4">
               <label htmlFor="compare-toggle" className="text-sm font-medium text-slate-700 cursor-pointer select-none">
                 Compare to previous week
@@ -199,35 +405,45 @@ export default function App() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        
+
+        {/* Error banner */}
+        {error && (
+          <div className="bg-rose-50 border border-rose-200 rounded-lg px-4 py-3 flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 text-rose-500 shrink-0" />
+            <p className="text-sm text-rose-700">{error}</p>
+          </div>
+        )}
+
         {/* Overview Metrics */}
         <section>
           <h2 className="text-lg font-medium text-slate-900 mb-4">Overview</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {overviewMetrics.map((metric) => {
-              const Icon = metric.icon;
-              const isBounceRate = metric.id === 'bounceRate';
-              
-              return (
-                <div key={metric.id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-sm font-medium text-slate-500">{metric.label}</h3>
-                    <div className="p-2 bg-slate-50 rounded-lg">
-                      <Icon className="h-4 w-4 text-slate-400" />
+            {overviewLoading
+              ? [0, 1, 2, 3].map(i => <MetricCardSkeleton key={i} />)
+              : overviewMetrics.map((metric) => {
+                const Icon = metric.icon;
+                const isBounceRate = metric.id === 'bounceRate';
+                return (
+                  <div key={metric.id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="text-sm font-medium text-slate-500">{metric.label}</h3>
+                      <div className="p-2 bg-slate-50 rounded-lg">
+                        <Icon className="h-4 w-4 text-slate-400" />
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex items-baseline gap-3">
-                    <p className="text-2xl font-semibold text-slate-900">{metric.value}</p>
+                    <div className="flex items-baseline gap-3">
+                      <p className="text-2xl font-semibold text-slate-900">{metric.value}</p>
+                      {comparePeriod && (
+                        <TrendBadge change={metric.change} invertColors={isBounceRate} />
+                      )}
+                    </div>
                     {comparePeriod && (
-                      <TrendBadge change={metric.change} invertColors={isBounceRate} />
+                      <p className="text-xs text-slate-500 mt-2">vs previous {dateRangeDays} days</p>
                     )}
                   </div>
-                  {comparePeriod && (
-                    <p className="text-xs text-slate-500 mt-2">vs previous 7 days</p>
-                  )}
-                </div>
-              );
-            })}
+                );
+              })
+            }
           </div>
         </section>
 
@@ -239,133 +455,159 @@ export default function App() {
               <p className="text-sm text-slate-500">Daily sessions over the selected period</p>
             </div>
           </div>
-          
+
           <div className="h-[300px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="colorCurrent" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#4295a5" stopOpacity={0.1}/>
-                    <stop offset="95%" stopColor="#4295a5" stopOpacity={0}/>
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                <XAxis 
-                  dataKey="date" 
-                  axisLine={false} 
-                  tickLine={false} 
-                  tick={{ fill: '#64748b', fontSize: 12 }}
-                  dy={10}
-                />
-                <YAxis 
-                  axisLine={false} 
-                  tickLine={false} 
-                  tick={{ fill: '#64748b', fontSize: 12 }}
-                />
-                <Tooltip 
-                  contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                  labelStyle={{ color: '#0f172a', fontWeight: 500, marginBottom: '4px' }}
-                />
-                
-                {comparePeriod && (
-                  <Line 
-                    type="monotone" 
-                    dataKey="previous" 
-                    name="Previous 7 Days"
-                    stroke="#94a3b8" 
-                    strokeWidth={2} 
-                    strokeDasharray="4 4" 
-                    dot={false}
-                    activeDot={{ r: 4, fill: '#94a3b8', stroke: '#fff', strokeWidth: 2 }}
+            {chartLoading ? (
+              <div className="h-full flex items-center justify-center">
+                <div className="flex flex-col items-center gap-2 text-slate-400">
+                  <RefreshCw className="h-5 w-5 animate-spin" />
+                  <span className="text-xs">Loading chart…</span>
+                </div>
+              </div>
+            ) : chartData.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-slate-400 text-sm">
+                No data available
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="colorCurrent" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#4295a5" stopOpacity={0.1} />
+                      <stop offset="95%" stopColor="#4295a5" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <XAxis
+                    dataKey="date"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: '#64748b', fontSize: 12 }}
+                    dy={10}
                   />
-                )}
-                
-                <Area 
-                  type="monotone" 
-                  dataKey="current" 
-                  name="Current 7 Days"
-                  stroke="#4295a5" 
-                  strokeWidth={2}
-                  fillOpacity={1} 
-                  fill="url(#colorCurrent)" 
-                  activeDot={{ r: 6, fill: '#4295a5', stroke: '#fff', strokeWidth: 2 }}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
+                  <YAxis
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: '#64748b', fontSize: 12 }}
+                  />
+                  <Tooltip
+                    contentStyle={{ borderRadius: '8px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+                    labelStyle={{ color: '#0f172a', fontWeight: 500, marginBottom: '4px' }}
+                  />
+
+                  {comparePeriod && (
+                    <Line
+                      type="monotone"
+                      dataKey="previous"
+                      name={`Previous ${dateRangeDays} Days`}
+                      stroke="#94a3b8"
+                      strokeWidth={2}
+                      strokeDasharray="4 4"
+                      dot={false}
+                      activeDot={{ r: 4, fill: '#94a3b8', stroke: '#fff', strokeWidth: 2 }}
+                    />
+                  )}
+
+                  <Area
+                    type="monotone"
+                    dataKey="current"
+                    name={`Current ${dateRangeDays} Days`}
+                    stroke="#4295a5"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#colorCurrent)"
+                    activeDot={{ r: 6, fill: '#4295a5', stroke: '#fff', strokeWidth: 2 }}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </section>
 
-        {/* Top Blogs Table */}
+        {/* Top Blog Pages Table */}
         <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="p-6 border-b border-slate-200">
-            <h2 className="text-lg font-medium text-slate-900">Top Performing Blogs</h2>
+            <h2 className="text-lg font-medium text-slate-900">Top Performing Blog Posts</h2>
             <p className="text-sm text-slate-500">Based on total sessions in the current period</p>
           </div>
-          
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
-                  <th className="px-6 py-4 font-medium">Blog Post</th>
-                  <th className="px-6 py-4 font-medium text-right">Sessions</th>
-                  <th className="px-6 py-4 font-medium text-right">Avg. Duration</th>
-                  <th className="px-6 py-4 font-medium text-right">Bounce Rate</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {topBlogs.map((blog) => (
-                  <tr key={blog.id} className="hover:bg-slate-50/50 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-4">
-                        <img 
-                          src={blog.thumbnail} 
-                          alt="" 
-                          className="w-12 h-12 rounded-md object-cover border border-slate-200"
-                          referrerPolicy="no-referrer"
-                        />
-                        <div className="max-w-md">
-                          <p className="text-sm font-medium text-slate-900 line-clamp-1" title={blog.title}>
-                            {blog.title}
-                          </p>
-                          <p className="text-xs text-slate-500 mt-1">/blog/{blog.title.toLowerCase().replace(/\s+/g, '-')}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex flex-col items-end gap-1">
-                        <span className="text-sm font-medium text-slate-900">
-                          {blog.sessions.value.toLocaleString()}
-                        </span>
-                        {comparePeriod && (
-                          <TrendBadge change={blog.sessions.change} />
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex flex-col items-end gap-1">
-                        <span className="text-sm font-medium text-slate-900">
-                          {formatDuration(blog.avgDuration.value)}
-                        </span>
-                        {comparePeriod && (
-                          <TrendBadge change={blog.avgDuration.change} />
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex flex-col items-end gap-1">
-                        <span className="text-sm font-medium text-slate-900">
-                          {blog.bounceRate.value}%
-                        </span>
-                        {comparePeriod && (
-                          <TrendBadge change={blog.bounceRate.change} invertColors />
-                        )}
-                      </div>
-                    </td>
+
+          {pagesLoading ? (
+            <div className="p-6 space-y-4">
+              {[0, 1, 2, 3, 4].map(i => (
+                <div key={i} className="flex items-center gap-4">
+                  <SkeletonBox className="h-10 w-10 rounded-md shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <SkeletonBox className="h-4 w-3/4" />
+                    <SkeletonBox className="h-3 w-1/3" />
+                  </div>
+                  <SkeletonBox className="h-5 w-16" />
+                  <SkeletonBox className="h-5 w-16" />
+                  <SkeletonBox className="h-5 w-16" />
+                </div>
+              ))}
+            </div>
+          ) : topPages.length === 0 ? (
+            <div className="p-12 text-center text-slate-400 text-sm">
+              No blog page data found. Ensure your GA4 property tracks pages matching <code>/blog/*</code>.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
+                    <th className="px-6 py-4 font-medium">Blog Post</th>
+                    <th className="px-6 py-4 font-medium text-right">Sessions</th>
+                    <th className="px-6 py-4 font-medium text-right">Avg. Duration</th>
+                    <th className="px-6 py-4 font-medium text-right">Bounce Rate</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {topPages.map((page) => (
+                    <tr key={page.id} className="hover:bg-slate-50/50 transition-colors">
+                      <td className="px-6 py-4">
+                        <div className="max-w-md">
+                          <p className="text-sm font-medium text-slate-900 line-clamp-1" title={page.title}>
+                            {page.title}
+                          </p>
+                          <p className="text-xs text-slate-500 mt-1">{page.path}</p>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        <div className="flex flex-col items-end gap-1">
+                          <span className="text-sm font-medium text-slate-900">
+                            {page.sessions.value.toLocaleString()}
+                          </span>
+                          {comparePeriod && (
+                            <TrendBadge change={page.sessions.change} />
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        <div className="flex flex-col items-end gap-1">
+                          <span className="text-sm font-medium text-slate-900">
+                            {formatDuration(page.avgDuration.value)}
+                          </span>
+                          {comparePeriod && (
+                            <TrendBadge change={page.avgDuration.change} />
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        <div className="flex flex-col items-end gap-1">
+                          <span className="text-sm font-medium text-slate-900">
+                            {page.bounceRate.value}%
+                          </span>
+                          {comparePeriod && (
+                            <TrendBadge change={page.bounceRate.change} invertColors />
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
 
       </main>
